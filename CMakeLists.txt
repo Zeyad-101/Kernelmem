@@ -13,8 +13,10 @@ find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)
 set(SOURCES
     src/main.cpp
     resources/icons.qrc
+    resources/logo.qrc
     src/Theme.cpp          src/Theme.h
     src/MemoryBar.cpp      src/MemoryBar.h
+    src/Terminal.cpp       src/Terminal.h
     src/AllocationTab.cpp  src/AllocationTab.h
     src/PageTab.cpp        src/PageTab.h
     src/GcTab.cpp          src/GcTab.h
@@ -26,6 +28,10 @@ set(SOURCES
     backend/MemoryManagementAlgorithm.h
     backend/ProcessManagementAlgorithm.h
 )
+
+if(WIN32)
+    list(APPEND SOURCES resources/app.rc)   # embeds the .exe icon
+endif()
 
 add_executable(KernelMem ${SOURCES})
 target_include_directories(KernelMem PRIVATE backend src)

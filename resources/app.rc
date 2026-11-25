@@ -1,0 +1,2 @@
+// Windows executable icon (shown in Explorer, taskbar and Alt+Tab)
+IDI_ICON1 ICON "../kernelmem-logo/ico/kernelmem.ico"

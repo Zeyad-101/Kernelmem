@@ -2,6 +2,7 @@
 #include "Theme.h"
 
 #include <QApplication>
+#include <QIcon>
 #include <QPalette>
 #include <QStyleFactory>
 
@@ -10,6 +11,11 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
     app.setApplicationName("KernelMem");
     app.setStyle(QStyleFactory::create("Fusion"));
+
+    QIcon appIcon;
+    for (int s : {16, 32, 48, 64, 128, 256})
+        appIcon.addFile(QString(":/logo/icon-%1.png").arg(s), QSize(s, s));
+    app.setWindowIcon(appIcon);
 
     QPalette pal;
     pal.setColor(QPalette::Window, Theme::bg);

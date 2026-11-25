@@ -1,14 +1,12 @@
 <div align="center">
 
-# 🧠 KernelMem
+<img src="kernelmem-logo/preview.png" alt="KernelMem — Memory Management Simulator" width="860">
 
 **A desktop simulator for memory management: allocation, page replacement, garbage collection, and process control.**
 
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white)
 ![Qt](https://img.shields.io/badge/Qt-6%20%7C%205.15-41CD52?style=flat-square&logo=qt&logoColor=white)
 ![CMake](https://img.shields.io/badge/CMake-3.16%2B-064F8C?style=flat-square&logo=cmake&logoColor=white)
-
-<img src="screenshots/allocation.png" alt="KernelMem allocation tab" width="860">
 
 </div>
 
@@ -17,6 +15,7 @@ Each tab drives a header-only C++ backend in `backend/` and draws what the algor
 ## 📑 Contents
 
 - [✨ What each tab does](#-what-each-tab-does)
+- [💻 Built-in terminal](#-built-in-terminal)
 - [📋 Requirements](#-requirements)
 - [🔨 Build](#-build)
 - [🎲 How random placement works](#-how-random-placement-works)
@@ -57,6 +56,22 @@ Start a process and it lands at a random free spot in memory. You can record act
 
 ![Processes tab](screenshots/processes.png)
 
+## 💻 Built-in terminal
+
+Every tab has a small terminal at the bottom. Commands run the same actions as the buttons, so the tab updates exactly as if you had clicked: the memory bar animates, and the tables, charts and logs refresh. Type `help` in any tab to list its commands. ↑/↓ recall history and Tab autocompletes.
+
+```text
+kernelmem:alloc $ alloc 12 best
+  ↳ Best Fit · P5 allocated in hole of size 12 (leftover 0)
+  ✔ P5 placed at address 108 KB.
+kernelmem:page $ compare
+  FIFO  ███████████████████████████░░░  9 faults
+  LRU   ████████████████████████░░░░░░  8 faults
+  Clock █████████████████████░░░░░░░░░  7 faults  ★ fewest
+```
+
+The full command reference for all four tabs is in [`COMMANDS.txt`](COMMANDS.txt).
+
 ## 📋 Requirements
 
 - C++17 compiler
@@ -92,8 +107,10 @@ The temporary blocks consume backend PIDs, so the process table keeps its own PI
 
 ```
 backend/      Algorithm headers (allocation, page replacement, GC, process management)
-src/          GUI: Theme, MemoryBar widget, one file per tab, MainWindow, main
-resources/    Arrow icons for spin boxes and combo boxes
+src/          GUI: Theme, MemoryBar widget, Terminal widget, one file per tab, MainWindow, main
+resources/    Arrow icons, logo resource file (logo.qrc), Windows icon script (app.rc)
+kernelmem-logo/  App icon (.ico + PNG sizes) and the README preview image
+COMMANDS.txt  Terminal command reference for every tab
 screenshots/  Images used in this README
 ```
 

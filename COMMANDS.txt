@@ -1,0 +1,189 @@
+==============================================================================
+                    KernelMem  -  Terminal Command Reference
+==============================================================================
+
+Every tab has its own small terminal at the bottom. Type a command and press
+Enter. Each command does exactly what the buttons in that tab do, so the
+memory bar, tables, charts and logs update just as if you had clicked them.
+
+------------------------------------------------------------------------------
+ TERMINAL BASICS (work in every tab)
+------------------------------------------------------------------------------
+  help              List every command of this tab
+  help <command>    Show the usage of one command          e.g.  help alloc
+  clear             Clear the terminal screen (also Ctrl+L)
+  history           Show the commands you typed so far
+
+  Up / Down arrows  Bring back earlier commands
+  Tab               Autocomplete command names, process names, algorithms
+  Esc               Clear the line you are typing
+
+  - Commands are not case sensitive.
+  - Arguments are separated by spaces (commas also work).
+  - Lines starting with "↳" are echoed from the tab's activity / kernel log.
+
+
+==============================================================================
+ 1) ALLOCATION TAB          prompt:  kernelmem:alloc $
+    First Fit / Best Fit / Worst Fit, release + coalescing, compaction
+==============================================================================
+
+  alloc <size> [first|best|worst]
+        Allocate a new process of <size> KB (1-999) with the chosen fit.
+        If no algorithm is given, the one selected in the tab is used.
+        Short forms: ff/bf/wf or 1/2/3.
+            alloc 12 best
+            alloc 25 worst
+            alloc 8
+
+  free <pid>
+        Release a process. Neighbouring holes merge (coalesce).
+            free P2
+            free 3
+
+  peek <size> [first|best|worst]
+        Show (and highlight on the memory bar) which hole an allocation of
+        <size> KB would use, without allocating anything.
+            peek 18 first
+
+  algo <first|best|worst>
+        Select the placement algorithm. Without an argument, prints the
+        current one.
+            algo best
+
+  compact           Move all processes to the start, merge free space into one hole
+  reset             Restore the default layout (P1-P4 with four holes)
+  mem               Draw the memory map as text inside the terminal
+  stats             Processes, used / free memory, largest hole, fragmentation %
+
+  Try this:
+        mem
+        alloc 12 best
+        alloc 25 worst
+        free P2
+        stats
+        compact
+        mem
+
+
+==============================================================================
+ 2) PAGE REPLACEMENT TAB    prompt:  kernelmem:page $
+    FIFO / LRU / Clock, step-by-step frame table
+==============================================================================
+
+  refs <p1 p2 p3 ...>
+        Set the reference string and restart the simulation.
+        Without arguments, prints the current string.
+            refs 7 0 1 2 0 3 0 4 2 3 0 3 2
+
+  frames <1-8>
+        Set the number of frames and restart.
+            frames 3
+
+  algo <fifo|lru|clock>
+        Select the replacement algorithm and restart.
+            algo lru
+
+  step [n]
+        Process the next reference (or the next n references). Each step
+        prints the page, HIT or FAULT, the frames, and the victim frame.
+        For Clock, the small ¹/⁰ after each page is its reference bit.
+            step
+            step 4
+
+  run               Process every remaining reference and print each step
+  trace             Print every step done so far
+  stats             Step, hits, faults and hit ratio
+  compare           Fault count of FIFO, LRU and Clock on the same string
+                    (bar chart, the best one is marked ★)
+  reset             Restart the simulation from step 0
+
+  Try this:
+        refs 7 0 1 2 0 3 0 4 2 3
+        frames 3
+        algo clock
+        step 3
+        run
+        compare
+
+
+==============================================================================
+ 3) GARBAGE COLLECTOR TAB   prompt:  kernelmem:gc $
+    Mark & sweep with roots and references
+==============================================================================
+
+  new <size>
+        Allocate a new object of <size> KB (1-200) in the first hole that
+        fits. It starts with no references, so the next GC will collect it
+        unless you link it or make it a root.
+            new 12
+
+  root <obj>        Make an object a root                     e.g.  root D
+  unroot <obj>      Remove an object from the roots           e.g.  unroot A
+  link <from> <to>  Add a reference  from -> to               e.g.  link A F
+  unlink <from> <to> Remove a reference                       e.g.  unlink B C
+  free <obj>        Free an object manually (its references are removed)
+                                                              e.g.  free C
+
+  mark              Phase 1: mark everything reachable from the roots.
+                    Prints which objects are reachable and which are garbage.
+  sweep             Phase 2: free every object that was not marked
+                    (run "mark" first)
+  gc                Full garbage collection (mark + sweep in one go)
+  compact           Move live objects left, one free hole at the end
+  reset             Reload the example heap
+
+  heap              Draw the heap and list every object with its size,
+                    ROOT flag, references and (after mark) its mark state
+  roots             List the current roots
+
+  Try this:
+        heap
+        mark
+        sweep
+        new 12
+        link C G
+        gc
+        heap
+
+
+==============================================================================
+ 4) PROCESSES TAB           prompt:  kernelmem:proc $
+    Process management: start, activity, terminate, idle cleanup
+==============================================================================
+
+  start <name> <size>
+        Start a process of <size> KB (1-999). It lands at a random free
+        spot in memory. Names are one word, up to 16 characters.
+            start Chrome 20
+            start Spotify 15
+
+  kill <name>       Terminate a process and release its memory  e.g.  kill Chrome
+  touch <name>      Record activity (resets its idle timer)      e.g.  touch Spotify
+
+  cleanup [minutes]
+        Terminate every process idle longer than the limit. If minutes
+        are given (0-120), the limit is set first.
+            cleanup
+            cleanup 0          (terminates everything that is running)
+
+  auto <on|off> [minutes]
+        Turn automatic idle termination on or off. Without arguments,
+        prints the current state.
+            auto on 2
+            auto off
+
+  compact           Move running processes to the start of memory
+  reset             Back to P1-P4 from the default memory layout
+  ps                List processes: name, PID, size, idle time, status
+  mem               Draw the memory map as text inside the terminal
+
+  Try this:
+        ps
+        start Chrome 20
+        start Spotify 15
+        touch Chrome
+        kill Spotify
+        mem
+        auto on 1
+        ps

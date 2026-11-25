@@ -1,6 +1,7 @@
 // GcTab.h — mark & sweep garbage collector on the memoryManger backend.
 #pragma once
 
+#include <QHash>
 #include <QStringList>
 #include <QWidget>
 #include "../backend/MemoryManagementAlgorithm.h"
@@ -11,6 +12,8 @@ class QPushButton;
 class QLabel;
 class MemoryBar;
 class LogView;
+class Terminal;
+class QLayout;
 
 class GcTab : public QWidget {
 public:
@@ -36,4 +39,10 @@ private:
     QPushButton* m_sweepBtn;
     QLabel*      m_phase;
     LogView*     m_log;
+
+    // --- Terminal (commands drive the same actions as the controls above) ---
+    void setupTerminal(QLayout* root);
+    QString findLive(const QString& name) const;   // case-insensitive, "" if not live
+    Terminal* m_term = nullptr;
+    QHash<QString, QPushButton*> m_btn;   // buttons the terminal can press
 };

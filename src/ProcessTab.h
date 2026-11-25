@@ -17,6 +17,8 @@ class QSpinBox;
 class QTableWidget;
 class MemoryBar;
 class LogView;
+class Terminal;
+class QLayout;
 
 class ProcessTab : public QWidget {
 public:
@@ -52,4 +54,8 @@ private:
     QSpinBox*     m_idleMin;
     LogView*      m_log;
     QTimer        m_timer;
+
+    // --- Terminal (commands drive the same actions as the controls above) ---
+    void setupTerminal(QLayout* root);
+    Terminal*     m_term = nullptr;
 };

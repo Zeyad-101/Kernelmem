@@ -7,6 +7,7 @@
 
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPixmap>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -22,6 +23,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
     root->setSpacing(4);
 
     auto* titleRow = new QHBoxLayout;
+    auto* logo = new QLabel;
+    const qreal dpr = devicePixelRatioF();
+    QPixmap mark = QPixmap(":/logo/icon-128.png").scaled(QSize(42, 42) * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    mark.setDevicePixelRatio(dpr);
+    logo->setPixmap(mark);
+    titleRow->addWidget(logo, 0, Qt::AlignVCenter);
+    titleRow->addSpacing(10);
     auto* title = new QLabel("KernelMem");
     title->setFont(Theme::ui(26, QFont::Black));
     title->setStyleSheet("color:#10392C;");

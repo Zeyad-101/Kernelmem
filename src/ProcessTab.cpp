@@ -1,6 +1,7 @@
 #include "ProcessTab.h"
 #include "MemoryBar.h"
 #include "Theme.h"
+#include "Terminal.h"
 
 #include <QCheckBox>
 #include <QHBoxLayout>
@@ -143,6 +144,8 @@ ProcessTab::ProcessTab(QWidget* parent) : QWidget(parent)
     });
     connect(&m_timer, &QTimer::timeout, this, [this] { tick(); });
     m_timer.start(1000);
+
+    setupTerminal(root);
 
     bootstrap();
 }
@@ -407,4 +410,125 @@ void ProcessTab::tick()
         item->setText(formatIdle(s));
         item->setForeground(limit > 0 && s >= limit * 0.7 ? QColor("#B7791F") : Theme::ink);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Terminal: every command fills the same fields / calls the same functions the
+// buttons use, so the memory bar, process table and kernel log update as on a click.
+// ---------------------------------------------------------------------------
+void ProcessTab::setupTerminal(QLayout* root)
+{
+    m_term = new Terminal("proc");
+    m_term->mirror(m_log);
+    m_term->setWordSource([this] {
+        QStringList w{"on", "off"};
+        for (const auto& p : m_pm.processes)
+            if (p.isRunning) w << QString::fromStdString(p.name);
+        return w;
+    });
+    root->addWidget(m_term);
+    Terminal* t = m_term;
+
+    // running process by name (case-insensitive) -> its exact name, or "" with a message
+    auto running = [this, t](const QStringList& a, const QString& usage) {
+        if (a.size() != 1) { t->err("usage: " + usage); return QString(); }
+        const int idx = runningIndex(a[0]);
+        if (idx < 0) { t->err(QString("no running process named '%1'. Try 'ps'.").arg(a[0])); return QString(); }
+        return QString::fromStdString(m_pm.processes[idx].name);
+    };
+    auto setMinutes = [this, t](const QString& s) {
+        int m = 0;
+        if (!termInt(s, m) || m < m_idleMin->minimum() || m > m_idleMin->maximum()) {
+            t->err(QString("minutes must be %1–%2.").arg(m_idleMin->minimum()).arg(m_idleMin->maximum()));
+            return false;
+        }
+        m_idleMin->setValue(m);
+        return true;
+    };
+
+    t->addCommand("start", "start <name> <size>", "Start a process at a random free spot in memory",
+        [this, t](const QStringList& a) {
+            int size = 0;
+            if (a.size() != 2 || !termInt(a[1], size) || size < m_size->minimum() || size > m_size->maximum()) {
+                t->err(QString("usage: start <name> <size>   (size %1–%2 KB)").arg(m_size->minimum()).arg(m_size->maximum()));
+                return;
+            }
+            if (a[0].size() > m_name->maxLength()) {
+                t->err(QString("name is too long (max %1 characters).").arg(m_name->maxLength()));
+                return;
+            }
+            m_name->setText(a[0]);
+            m_size->setValue(size);
+            addProcess();
+            if (!m_error->isHidden()) { t->err(m_error->text()); m_name->clear(); }
+        });
+
+    t->addCommand("kill", "kill <name>", "Terminate a process and release its memory",
+        [this, running](const QStringList& a) {
+            const QString name = running(a, "kill <name>");
+            if (!name.isEmpty()) terminate(name);
+        });
+
+    t->addCommand("touch", "touch <name>", "Record activity (resets the idle timer)",
+        [this, running](const QStringList& a) {
+            const QString name = running(a, "touch <name>");
+            if (!name.isEmpty()) touch(name);
+        });
+
+    t->addCommand("cleanup", "cleanup [minutes]", "Terminate processes idle longer than the limit",
+        [this, setMinutes](const QStringList& a) {
+            if (!a.isEmpty() && !setMinutes(a[0])) return;
+            runCleanup(true);
+        });
+
+    t->addCommand("auto", "auto <on|off> [minutes]", "Turn automatic idle termination on or off",
+        [this, t, setMinutes](const QStringList& a) {
+            const QString mode = a.value(0).toLower();
+            if (mode != "on" && mode != "off") {
+                t->info(QString("auto-cleanup is %1 (idle > %2 min).").arg(m_auto->isChecked() ? "on" : "off")
+                            .arg(m_idleMin->value()));
+                return;
+            }
+            if (a.size() > 1 && !setMinutes(a[1])) return;
+            if (m_auto->isChecked() == (mode == "on"))
+                t->info(QString("auto-cleanup already %1 (idle > %2 min).").arg(mode).arg(m_idleMin->value()));
+            else
+                m_auto->setChecked(mode == "on");
+        });
+
+    t->addCommand("compact", "compact", "Move running processes to the start of memory",
+        [this](const QStringList&) { compact(); });
+
+    t->addCommand("reset", "reset", "Back to P1–P4 from the default memory layout",
+        [this](const QStringList&) { resetAll(); });
+
+    t->addCommand("ps", "ps", "List processes with PID, size, idle time and status",
+        [this, t](const QStringList&) {
+            t->print(QString("  %1%2%3%4%5").arg("NAME", -18).arg("PID", -6).arg("SIZE", -9).arg("IDLE", -10).arg("STATUS"),
+                     Terminal::cDim);
+            for (int i = 0; i < int(m_pm.processes.size()); ++i) {
+                const auto& p = m_pm.processes[i];
+                t->printSpans({{QString("  %1%2%3%4")
+                                    .arg(QString::fromStdString(p.name), -18).arg(m_rec[i].pid, -6)
+                                    .arg(QString("%1 KB").arg(p.size), -9)
+                                    .arg(p.isRunning ? formatIdle(idleSeconds(p)) : QString("—"), -10),
+                                Terminal::cText},
+                               {p.isRunning ? "● running" : "● terminated", p.isRunning ? Terminal::cOk : Terminal::cErr}});
+            }
+        });
+
+    t->addCommand("mem", "mem", "Draw the memory map in the terminal",
+        [this, t](const QStringList&) {
+            QHash<int, int> row;   // backend PID -> process row
+            for (int i = 0; i < int(m_pm.processes.size()); ++i)
+                if (m_pm.processes[i].isRunning) row.insert(m_rec[i].memPid, i);
+            QVector<Terminal::MapBlock> map;
+            for (const Block& b : m_mm.getBlocks()) {
+                if (b.pid == -1) { map.push_back({QString(), b.size, QColor()}); continue; }
+                const int r = row.value(b.pid, -1);
+                map.push_back({r >= 0 ? QString::fromStdString(m_pm.processes[r].name) : QString("P%1").arg(b.pid),
+                               b.size, Theme::procColor((r >= 0 ? m_rec[r].pid : b.pid) - 1)});
+            }
+            t->printMap(map);
+        });
 }

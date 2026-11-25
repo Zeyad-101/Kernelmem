@@ -12,6 +12,8 @@ class QLabel;
 class QPushButton;
 class LogView;
 class StatTile;
+class Terminal;
+class QLayout;
 
 // Painted frame table: one column per reference, one row per frame.
 class PageGrid : public QWidget {
@@ -68,4 +70,9 @@ private:
     StatTile*    m_ratio;
     CompareChart* m_compare;
     QLabel*      m_error;
+
+    // --- Terminal (commands drive the same actions as the controls above) ---
+    void setupTerminal(QLayout* root);
+    void printStep(int index);
+    Terminal* m_term = nullptr;
 };

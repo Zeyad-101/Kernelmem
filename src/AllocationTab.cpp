@@ -1,6 +1,7 @@
 #include "AllocationTab.h"
 #include "MemoryBar.h"
 #include "Theme.h"
+#include "Terminal.h"
 
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -103,6 +104,9 @@ AllocationTab::AllocationTab(QWidget* parent) : QWidget(parent)
         refresh();
     });
 
+    m_btn = {{"compact", compactBtn}, {"reset", resetBtn}};
+    setupTerminal(root);
+
     m_log->add("Loaded default layout: P1–P4 with 4 holes.", Theme::muted);
     refresh(false);
 }
@@ -171,4 +175,112 @@ void AllocationTab::refresh(bool animate)
                             .arg(req).arg(freeMem));
     else
         m_hint->setText(QString("Not enough free memory for %1 KB (%2 KB free).").arg(req).arg(freeMem));
+}
+
+// ---------------------------------------------------------------------------
+// Terminal: every command sets the same controls / calls the same functions the
+// buttons use, so the memory bar, stats and activity log update exactly as on a click.
+// ---------------------------------------------------------------------------
+namespace {
+// "first|ff|1" -> 0, "best|bf|2" -> 1, "worst|wf|3" -> 2, otherwise -1
+int parseFit(const QString& s)
+{
+    const QString t = s.toLower();
+    if (t == "first" || t == "ff" || t == "1") return 0;
+    if (t == "best" || t == "bf" || t == "2") return 1;
+    if (t == "worst" || t == "wf" || t == "3") return 2;
+    return -1;
+}
+} // namespace
+
+void AllocationTab::setupTerminal(QLayout* root)
+{
+    m_term = new Terminal("alloc");
+    m_term->mirror(m_log);
+    m_term->setWordSource([this] {
+        QStringList w{"first", "best", "worst"};
+        for (const Block& b : m_mm.getBlocks())
+            if (b.pid != -1) w << QString("P%1").arg(b.pid);
+        return w;
+    });
+    root->addWidget(m_term);
+    Terminal* t = m_term;
+
+    // size + optional algorithm -> puts them in the controls; false on bad input
+    auto applyArgs = [this, t](const QStringList& a, const QString& usage) {
+        int size = 0;
+        if (a.isEmpty() || !termInt(a[0], size) || size < m_size->minimum() || size > m_size->maximum()) {
+            t->err(QString("usage: %1   (size %2–%3 KB)").arg(usage).arg(m_size->minimum()).arg(m_size->maximum()));
+            return false;
+        }
+        if (a.size() > 1) {
+            const int fit = parseFit(a[1]);
+            if (fit < 0) { t->err("algorithm must be first, best or worst."); return false; }
+            m_algo->setCurrentIndex(fit);
+        }
+        m_size->setValue(size);
+        return true;
+    };
+
+    t->addCommand("alloc", "alloc <size> [first|best|worst]", "Allocate a process with the chosen fit",
+        [this, t, applyArgs](const QStringList& a) {
+            if (!applyArgs(a, "alloc <size> [first|best|worst]")) return;
+            int before = 0;
+            for (const Block& b : m_mm.getBlocks()) before = std::max(before, b.pid);
+            allocate();
+            int after = 0, addr = 0, at = -1;
+            for (const Block& b : m_mm.getBlocks()) { if (b.pid > after) { after = b.pid; at = addr; } addr += b.size; }
+            if (after > before) t->ok(QString("P%1 placed at address %2 KB.").arg(after).arg(at));
+            else t->err("nothing allocated. Try 'compact' or a smaller size.");
+        });
+
+    t->addCommand("free", "free <pid>", "Release a process (e.g. free P2); neighbouring holes merge",
+        [this, t](const QStringList& a) {
+            int pid = 0;
+            if (a.isEmpty() || !termInt(a[0], pid, true)) { t->err("usage: free <pid>   e.g. free P2"); return; }
+            const auto& blocks = m_mm.getBlocks();
+            for (int i = 0; i < int(blocks.size()); ++i)
+                if (blocks[i].pid == pid) { release(i); return; }
+            t->err(QString("P%1 is not in memory.").arg(pid));
+        });
+
+    t->addCommand("peek", "peek <size> [first|best|worst]", "Highlight the hole an allocation would use",
+        [this, t, applyArgs](const QStringList& a) {
+            if (!applyArgs(a, "peek <size> [first|best|worst]")) return;
+            refresh(false);
+            t->info(m_hint->text());
+        });
+
+    t->addCommand("algo", "algo <first|best|worst>", "Select the placement algorithm",
+        [this, t](const QStringList& a) {
+            const int fit = a.isEmpty() ? -1 : parseFit(a[0]);
+            if (fit < 0) { t->info(QString("current algorithm: %1").arg(m_algo->currentText())); return; }
+            m_algo->setCurrentIndex(fit);
+            t->ok(QString("algorithm set to %1.").arg(m_algo->currentText()));
+        });
+
+    t->addCommand("compact", "compact", "Move processes to the start, merge all free space",
+        [this](const QStringList&) { m_btn["compact"]->click(); });
+
+    t->addCommand("reset", "reset", "Restore the default layout (P1–P4, four holes)",
+        [this](const QStringList&) { m_btn["reset"]->click(); });
+
+    t->addCommand("mem", "mem", "Draw the memory map in the terminal",
+        [this, t](const QStringList&) {
+            QVector<Terminal::MapBlock> map;
+            for (const Block& b : m_mm.getBlocks())
+                map.push_back({b.pid == -1 ? QString() : QString("P%1").arg(b.pid), b.size,
+                               b.pid == -1 ? QColor() : Theme::procColor(b.pid - 1)});
+            t->printMap(map);
+        });
+
+    t->addCommand("stats", "stats", "Free memory, largest hole, fragmentation",
+        [this, t](const QStringList&) {
+            int freeMem = 0, largest = 0, frag = 0;
+            m_mm.getMetrics(freeMem, largest, frag);
+            int used = 0, procs = 0;
+            for (const Block& b : m_mm.getBlocks()) if (b.pid != -1) { used += b.size; ++procs; }
+            t->info(QString("processes %1   used %2 KB   free %3 KB   largest hole %4 KB   fragmentation %5%")
+                        .arg(procs).arg(used).arg(freeMem).arg(largest).arg(frag));
+        });
 }

@@ -1,0 +1,10 @@
+<RCC>
+    <qresource prefix="/logo">
+        <file alias="icon-16.png">../kernelmem-logo/png/icon-16.png</file>
+        <file alias="icon-32.png">../kernelmem-logo/png/icon-32.png</file>
+        <file alias="icon-48.png">../kernelmem-logo/png/icon-48.png</file>
+        <file alias="icon-64.png">../kernelmem-logo/png/icon-64.png</file>
+        <file alias="icon-128.png">../kernelmem-logo/png/icon-128.png</file>
+        <file alias="icon-256.png">../kernelmem-logo/png/icon-256.png</file>
+    </qresource>
+</RCC>

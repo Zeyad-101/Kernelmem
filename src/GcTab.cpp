@@ -1,6 +1,7 @@
 #include "GcTab.h"
 #include "MemoryBar.h"
 #include "Theme.h"
+#include "Terminal.h"
 
 #include <QComboBox>
 #include <QGridLayout>
@@ -224,6 +225,11 @@ GcTab::GcTab(QWidget* parent) : QWidget(parent)
     });
     connect(resetBtn, &QPushButton::clicked, this, [this] { loadPreset(); });
 
+    m_btn = {{"root", rootAdd}, {"unroot", rootDel}, {"free", freeBtn}, {"link", linkBtn},
+             {"unlink", unlinkBtn}, {"new", newBtn}, {"mark", markBtn}, {"sweep", m_sweepBtn},
+             {"gc", gcBtn}, {"compact", compactBtn}, {"reset", resetBtn}};
+    setupTerminal(root);
+
     loadPreset();
 }
 
@@ -353,4 +359,116 @@ void GcTab::refresh(bool animate)
         }()));
         m_phase->setStyleSheet("color:#66706A;");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Terminal: every command fills the same pickers and presses the same buttons
+// the controls use, so the heap view and collector output update as on a click.
+// ---------------------------------------------------------------------------
+QString GcTab::findLive(const QString& name) const
+{
+    for (const QString& n : liveNames())
+        if (n.compare(name, Qt::CaseInsensitive) == 0) return n;
+    return QString();
+}
+
+void GcTab::setupTerminal(QLayout* root)
+{
+    m_term = new Terminal("gc");
+    m_term->mirror(m_log);
+    m_term->setWordSource([this] { return liveNames(); });
+    root->addWidget(m_term);
+    Terminal* t = m_term;
+
+    // pick one live object into a combo box; false (with a message) when it isn't live
+    auto pick = [this, t](QComboBox* box, const QString& name) {
+        const QString live = findLive(name);
+        if (live.isEmpty()) { t->err(QString("object '%1' is not in the heap. Try 'heap'.").arg(name)); return false; }
+        box->setCurrentText(live);
+        return true;
+    };
+    auto oneName = [this, t, pick](const QStringList& a, const QString& usage, const QString& button) {
+        if (a.size() != 1) { t->err("usage: " + usage); return; }
+        if (pick(m_rootPick, a[0])) m_btn[button]->click();
+    };
+    auto twoNames = [this, t, pick](const QStringList& a, const QString& usage, const QString& button) {
+        if (a.size() != 2) { t->err("usage: " + usage); return; }
+        if (pick(m_from, a[0]) && pick(m_to, a[1])) m_btn[button]->click();
+    };
+
+    t->addCommand("new", "new <size>", "Allocate a new, unreferenced object (first hole that fits)",
+        [this, t](const QStringList& a) {
+            int size = 0;
+            if (a.isEmpty() || !termInt(a[0], size) || size < m_newSize->minimum() || size > m_newSize->maximum()) {
+                t->err(QString("usage: new <size>   (%1–%2 KB)").arg(m_newSize->minimum()).arg(m_newSize->maximum()));
+                return;
+            }
+            m_newSize->setValue(size);
+            m_btn["new"]->click();
+        });
+
+    t->addCommand("root", "root <obj>", "Make an object a root",
+        [oneName](const QStringList& a) { oneName(a, "root <obj>", "root"); });
+    t->addCommand("unroot", "unroot <obj>", "Remove an object from the roots",
+        [oneName](const QStringList& a) { oneName(a, "unroot <obj>", "unroot"); });
+    t->addCommand("free", "free <obj>", "Free an object manually (its references are dropped)",
+        [oneName](const QStringList& a) { oneName(a, "free <obj>", "free"); });
+    t->addCommand("link", "link <from> <to>", "Add a reference from one object to another",
+        [twoNames](const QStringList& a) { twoNames(a, "link <from> <to>", "link"); });
+    t->addCommand("unlink", "unlink <from> <to>", "Remove a reference",
+        [twoNames](const QStringList& a) { twoNames(a, "unlink <from> <to>", "unlink"); });
+
+    t->addCommand("mark", "mark", "Phase 1: mark everything reachable from the roots",
+        [this, t](const QStringList&) {
+            m_btn["mark"]->click();
+            QStringList live, garbage;
+            for (const auto& b : m_gc.memory)
+                if (!b.isFree) (b.isReachable ? live : garbage) << QString::fromStdString(b.name);
+            t->printSpans({{"  reachable: ", Terminal::cDim}, {live.isEmpty() ? "none" : live.join(" "), Terminal::cOk},
+                           {"   garbage: ", Terminal::cDim}, {garbage.isEmpty() ? "none" : garbage.join(" "), Terminal::cErr}});
+        });
+    t->addCommand("sweep", "sweep", "Phase 2: free every unmarked object (run 'mark' first)",
+        [this, t](const QStringList&) {
+            if (!m_marked) { t->err("nothing marked yet. Run 'mark' first, or 'gc' for both phases."); return; }
+            m_btn["sweep"]->click();
+        });
+    t->addCommand("gc", "gc", "Full garbage collection: mark + sweep in one go",
+        [this](const QStringList&) { m_btn["gc"]->click(); });
+    t->addCommand("compact", "compact", "Move live objects left, one free hole at the end",
+        [this](const QStringList&) { m_btn["compact"]->click(); });
+    t->addCommand("reset", "reset", "Reload the example heap",
+        [this, t](const QStringList&) { m_btn["reset"]->click(); t->ok("example heap reloaded."); });
+
+    t->addCommand("heap", "heap", "Show every object, its size, root flag and references",
+        [this, t](const QStringList&) {
+            QVector<Terminal::MapBlock> map;
+            for (const auto& b : m_gc.memory) {
+                const QString name = QString::fromStdString(b.name);
+                map.push_back({b.isFree ? QString() : name, b.size,
+                               b.isFree ? QColor() : Theme::procColor(name.isEmpty() ? 0 : name.at(0).unicode() - 'A')});
+            }
+            t->printMap(map);
+            for (const auto& b : m_gc.memory) {
+                if (b.isFree) continue;
+                bool isRoot = false;
+                for (const auto& r : m_gc.roots) isRoot |= (r == b.name);
+                QStringList refs;
+                for (const auto& r : b.references) refs << QString::fromStdString(r);
+                QVector<QPair<QString, QColor>> line{
+                    {"  " + QString::fromStdString(b.name).leftJustified(4, ' '), Terminal::cText},
+                    {QString("%1 KB").arg(b.size).leftJustified(8, ' '), Terminal::cDim},
+                    {isRoot ? "ROOT  " : "      ", Terminal::cInfo},
+                    {refs.isEmpty() ? "(no refs)" : "→ " + refs.join(", "), refs.isEmpty() ? Terminal::cDim : Terminal::cOk}};
+                if (m_marked) line.push_back({b.isReachable ? "   ✔ reachable" : "   ✖ garbage",
+                                              b.isReachable ? Terminal::cOk : Terminal::cErr});
+                t->printSpans(line);
+            }
+        });
+
+    t->addCommand("roots", "roots", "List the current roots",
+        [this, t](const QStringList&) {
+            QStringList r;
+            for (const auto& s : m_gc.roots) r << QString::fromStdString(s);
+            t->info(r.isEmpty() ? "no roots: the next GC frees everything." : "roots: " + r.join(", "));
+        });
 }

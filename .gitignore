@@ -1,0 +1,4 @@
+# Build output (Qt Creator / CMake)
+build/
+build-*/
+CMakeLists.txt.user*

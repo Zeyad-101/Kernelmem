@@ -1,5 +1,6 @@
 #include "PageTab.h"
 #include "Theme.h"
+#include "Terminal.h"
 
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -284,6 +285,8 @@ PageTab::PageTab(QWidget* parent) : QWidget(parent)
     connect(m_frames, QOverload<int>::of(&QSpinBox::valueChanged), this, [this] { restart(); });
     connect(m_algo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { restart(); });
 
+    setupTerminal(root);
+
     restart();
 }
 
@@ -364,4 +367,151 @@ void PageTab::updateCompare()
         data.push_back({QString(name), sim.getFaultCount()});
     }
     m_compare->setData(data, std::max<int>(1, int(m_pages.size())), m_algo->currentText());
+}
+
+// ---------------------------------------------------------------------------
+// Terminal: every command sets the same controls / calls the same functions the
+// buttons use, so the frame table, stats and comparison chart update as on a click.
+// ---------------------------------------------------------------------------
+namespace {
+int parsePageAlgo(const QString& s)
+{
+    const QString t = s.toLower();
+    if (t == "fifo") return 0;
+    if (t == "lru") return 1;
+    if (t == "clock") return 2;
+    return -1;
+}
+
+QString framesText(const PageStepRecord& r, bool clock)
+{
+    QStringList cells;
+    for (int i = 0; i < int(r.frames.size()); ++i) {
+        QString c = r.frames[i] < 0 ? "-" : QString::number(r.frames[i]);
+        if (clock && i < int(r.refBits.size())) c += r.refBits[i] ? "¹" : "⁰";
+        cells << c;
+    }
+    return "[" + cells.join(" ") + "]";
+}
+} // namespace
+
+void PageTab::printStep(int index)
+{
+    const auto& hist = m_sim.getHistory();
+    if (index < 0 || index >= int(hist.size())) return;
+    const PageStepRecord& r = hist[index];
+    const bool clock = m_algo->currentText() == "Clock";
+    QVector<QPair<QString, QColor>> line{
+        {QString("  t%1").arg(index + 1, -4), Terminal::cDim},
+        {QString("page %1  ").arg(r.page, -3), Terminal::cText},
+        {r.isHit ? "HIT  " : "FAULT", r.isHit ? Terminal::cOk : Terminal::cErr},
+        {"  " + framesText(r, clock), Terminal::cText}};
+    if (!r.isHit && r.replacedFrame >= 0)
+        line.push_back({QString("  → frame %1").arg(r.replacedFrame), Terminal::cInfo});
+    m_term->printSpans(line);
+}
+
+void PageTab::setupTerminal(QLayout* root)
+{
+    m_term = new Terminal("page");
+    m_term->setWordSource([] { return QStringList{"fifo", "lru", "clock"}; });
+    root->addWidget(m_term);
+    Terminal* t = m_term;
+
+    auto summary = [this, t] {
+        const int done = int(m_sim.getHistory().size());
+        const int hits = m_sim.getHitCount(), faults = m_sim.getFaultCount();
+        t->info(QString("%1 · %2 frames · step %3/%4 · hits %5 · faults %6 · hit ratio %7")
+                    .arg(m_algo->currentText()).arg(m_frames->value()).arg(done).arg(m_pages.size())
+                    .arg(hits).arg(faults).arg(done ? QString("%1%").arg(qRound(100.0 * hits / done)) : "—"));
+    };
+
+    t->addCommand("refs", "refs <p1 p2 ...>", "Set the reference string and restart (e.g. refs 7 0 1 2 0 3)",
+        [this, t](const QStringList& a) {
+            if (a.isEmpty()) { t->info(QString("reference string: %1").arg(m_refs->text())); return; }
+            for (const QString& p : a) {
+                int v = 0;
+                if (!termInt(p, v) || v < 0) {
+                    t->err("page numbers must be whole numbers ≥ 0. Reference string unchanged.");
+                    return;
+                }
+            }
+            m_refs->setText(a.join(" "));
+            restart();
+            t->ok(QString("%1 references loaded, simulation restarted.").arg(m_pages.size()));
+        });
+
+    t->addCommand("frames", "frames <1-8>", "Set the number of frames and restart",
+        [this, t](const QStringList& a) {
+            int n = 0;
+            if (a.isEmpty() || !termInt(a[0], n) || n < m_frames->minimum() || n > m_frames->maximum()) {
+                t->err(QString("usage: frames <%1-%2>").arg(m_frames->minimum()).arg(m_frames->maximum()));
+                return;
+            }
+            if (n == m_frames->value()) restart(); else m_frames->setValue(n);
+            t->ok(QString("%1 frames, simulation restarted.").arg(n));
+        });
+
+    t->addCommand("algo", "algo <fifo|lru|clock>", "Select the replacement algorithm and restart",
+        [this, t](const QStringList& a) {
+            const int idx = a.isEmpty() ? -1 : parsePageAlgo(a[0]);
+            if (idx < 0) { t->err("usage: algo <fifo|lru|clock>"); return; }
+            if (idx == m_algo->currentIndex()) restart(); else m_algo->setCurrentIndex(idx);
+            t->ok(QString("algorithm set to %1, simulation restarted.").arg(m_algo->currentText()));
+        });
+
+    t->addCommand("step", "step [n]", "Process the next reference (or the next n)",
+        [this, t, summary](const QStringList& a) {
+            int n = 1;
+            if (!a.isEmpty() && (!termInt(a[0], n) || n < 1)) { t->err("usage: step [n]"); return; }
+            for (int i = 0; i < n; ++i) {
+                const int done = int(m_sim.getHistory().size());
+                if (done >= int(m_pages.size())) { t->info("reference string finished. Use 'reset' to start over."); break; }
+                stepOnce();
+                printStep(done);
+            }
+            summary();
+        });
+
+    t->addCommand("run", "run", "Process every remaining reference",
+        [this, t, summary](const QStringList&) {
+            const int from = int(m_sim.getHistory().size());
+            if (from >= int(m_pages.size())) { t->info("reference string finished. Use 'reset' to start over."); return; }
+            runAll();
+            for (int i = from; i < int(m_sim.getHistory().size()); ++i) printStep(i);
+            summary();
+        });
+
+    t->addCommand("reset", "reset", "Restart the simulation from step 0",
+        [this, t](const QStringList&) { restart(); t->ok("simulation restarted."); });
+
+    t->addCommand("stats", "stats", "Step, hits, faults and hit ratio", [summary](const QStringList&) { summary(); });
+
+    t->addCommand("trace", "trace", "Every step so far",
+        [this, t](const QStringList&) {
+            if (m_sim.getHistory().empty()) { t->dim("no steps yet. Try 'step' or 'run'."); return; }
+            for (int i = 0; i < int(m_sim.getHistory().size()); ++i) printStep(i);
+        });
+
+    t->addCommand("compare", "compare", "Fault count of FIFO, LRU and Clock on this string",
+        [this, t](const QStringList&) {
+            int best = INT_MAX;
+            QVector<QPair<QString, int>> data;
+            for (const char* name : {"FIFO", "LRU", "Clock"}) {
+                PageReplacementSim sim;   // separate backend instance, as the chart does
+                sim.init(m_frames->value(), name);
+                sim.runAll(m_pages);
+                data.push_back({QString(name), sim.getFaultCount()});
+                best = std::min(best, sim.getFaultCount());
+            }
+            const int total = std::max<int>(1, int(m_pages.size()));
+            for (const auto& d : data) {
+                const int bar = qRound(30.0 * d.second / total);
+                t->printSpans({{"  " + d.first.leftJustified(6, ' '), Terminal::cText},
+                               {QString("█").repeated(bar) + QString("░").repeated(30 - bar),
+                                d.second == best ? Terminal::cOk : Terminal::cInfo},
+                               {QString("  %1 faults").arg(d.second), Terminal::cText},
+                               {d.second == best ? "  ★ fewest" : "", Terminal::cOk}});
+            }
+        });
 }
