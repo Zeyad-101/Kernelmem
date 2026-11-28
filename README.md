@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="kernelmem-logo/preview.png" alt="KernelMem — Memory Management Simulator" width="860">
+<img src="kernelmem-logo/preview1.png" alt="KernelMem — Memory Management Simulator" width="860">
 
 **A desktop simulator for memory management: allocation, page replacement, garbage collection, and process control.**
 
